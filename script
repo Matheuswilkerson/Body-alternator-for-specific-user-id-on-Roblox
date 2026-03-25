@@ -1,0 +1,188 @@
+local Players = game:GetService("Players")
+local ServerStorage = game:GetService("ServerStorage")
+local TweenService = game:GetService("TweenService")
+
+local bodyFolder = ServerStorage:WaitForChild("bodies")
+
+-- COLOQUE OS USERIDS
+local COUPLE = {
+	A = 4696095636, -- ela
+	B = 76069103, -- você
+}
+
+local CHANGE_EVERY_SECONDS = 15
+local FADE_OUT_TIME = 0.35
+local FADE_IN_TIME = 0.35
+
+local skins = bodyFolder:GetChildren()
+table.sort(skins, function(a, b) return a.Name < b.Name end)
+
+local currentIndex = 1
+
+local function getRole(player: Player)
+	if player.UserId == COUPLE.A then return "A" end
+	if player.UserId == COUPLE.B then return "B" end
+	return nil
+end
+
+local function getCouplePlayers()
+	local aPlayer, bPlayer = nil, nil
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p.UserId == COUPLE.A then aPlayer = p end
+		if p.UserId == COUPLE.B then bPlayer = p end
+	end
+	return aPlayer, bPlayer
+end
+
+local function bothOnline()
+	local a, b = getCouplePlayers()
+	return a ~= nil and b ~= nil
+end
+
+local function waitForCharacter(player: Player): Model
+	if player.Character then return player.Character end
+	return player.CharacterAdded:Wait()
+end
+
+local function waitForHumanoid(character: Model): Humanoid
+	local hum = character:FindFirstChildOfClass("Humanoid")
+	while not hum do
+		hum = character:FindFirstChildOfClass("Humanoid")
+		task.wait()
+	end
+	return hum
+end
+
+local function modelToDescription(model: Model): HumanoidDescription?
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	if not hum then return nil end
+	return hum:GetAppliedDescription()
+end
+
+
+local function collectFadeTargets(character: Model)
+	local targets = {}
+
+	for _, inst in ipairs(character:GetDescendants()) do
+		if inst:IsA("BasePart") then
+			table.insert(targets, inst)
+		elseif inst:IsA("Decal") or inst:IsA("Texture") then
+			table.insert(targets, inst)
+		end
+	end
+
+	return targets
+end
+
+local function tweenTransparency(inst: Instance, value: number, time: number)
+	local tweenInfo = TweenInfo.new(time, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	local goal = { Transparency = value }
+	local tw = TweenService:Create(inst, tweenInfo, goal)
+	tw:Play()
+	return tw
+end
+
+local function fadeCharacter(character: Model, toValue: number, time: number)
+	local targets = collectFadeTargets(character)
+	local tweens = {}
+
+	for _, inst in ipairs(targets) do		-- guarda transparência original na 1ª vez (pra voltar certinho)
+		if inst:GetAttribute("OriginalTransparency") == nil then
+			inst:SetAttribute("OriginalTransparency", inst.Transparency)
+		end
+
+		local targetValue = toValue
+	
+		if toValue == -1 then
+			targetValue = inst:GetAttribute("OriginalTransparency") or 0
+		end
+
+		table.insert(tweens, tweenTransparency(inst, targetValue, time))
+	end
+
+
+	task.wait(time)
+end
+
+local function applySkinWithFade(player: Player)
+	local role = getRole(player)
+	if not role then return end
+
+	local skinFolder = skins[currentIndex]
+	if not skinFolder then return end
+
+	local skinModel = skinFolder:FindFirstChild(role)
+	if not skinModel or not skinModel:IsA("Model") then
+		warn(("Na pasta %s falta o Model %s"):format(skinFolder.Name, role))
+		return
+	end
+
+	local desc = modelToDescription(skinModel)
+	if not desc then
+		warn(("Model %s não tem Humanoid"):format(skinModel:GetFullName()))
+		return
+	end
+
+	local character = waitForCharacter(player)
+	local charHum = waitForHumanoid(character)
+
+
+	fadeCharacter(character, 1, FADE_OUT_TIME)
+
+	
+	charHum:ApplyDescription(desc)
+
+	
+	task.wait(0.25)
+
+
+	fadeCharacter(character, -1, FADE_IN_TIME)
+end
+
+local function applyToBothWithFade()
+	local a, b = getCouplePlayers()
+	if not a or not b then return end
+
+
+	task.spawn(function() applySkinWithFade(a) end)
+	task.spawn(function() applySkinWithFade(b) end)
+end
+
+
+Players.PlayerAdded:Connect(function(player)
+	player.CharacterAdded:Connect(function()
+		task.wait(0.5)
+		if bothOnline() then
+			applySkinWithFade(player)
+		end
+	end)
+end)
+
+
+task.spawn(function()
+	while true do
+		-- espera até os dois entrarem
+		while not bothOnline() do
+			task.wait(1)
+		end
+
+	
+		applyToBothWithFade()
+
+	
+		local elapsed = 0
+		while bothOnline() do
+			task.wait(1)
+			elapsed += 1
+
+			if elapsed >= CHANGE_EVERY_SECONDS then
+				elapsed = 0
+				currentIndex += 1
+				if currentIndex > #skins then
+					currentIndex = 1
+				end
+				applyToBothWithFade()
+			end
+		end
+	end
+end)
